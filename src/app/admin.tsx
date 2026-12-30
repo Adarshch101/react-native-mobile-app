@@ -8,8 +8,8 @@ import { getDeliveryRange, updateDeliveryRange, type DeliveryRange } from '../se
 import {
   archiveProduct,
   createProduct,
-  listProducts,
   listVariantInventory,
+  searchProducts,
   setProductVariantInventory,
   updateProduct,
 } from '../services/products-api';
@@ -34,6 +34,8 @@ import type { Order } from '../store/commerce';
 type InventoryDraft = { color: string; quantity: string };
 type OrderFilter = 'All' | Order['status'];
 
+const ADMIN_PRODUCTS_PAGE_SIZE = 24;
+const ADMIN_ORDERS_PAGE_SIZE = 25;
 const ORDER_FILTERS: OrderFilter[] = ['All', 'Confirmed', 'Preparing', 'On the way', 'Delivered', 'Cancelled'];
 
 const STATUS_LABEL: Record<'processing' | 'shipped' | 'delivered' | 'cancelled', Order['status']> = {
@@ -49,10 +51,14 @@ export default function AdminScreen() {
   const { refreshCatalog } = useStore();
   const { showToast } = useToast();
   const isAdmin = Array.isArray(user?.app_metadata.roles) && user.app_metadata.roles.includes('admin');
-  const [products, setProducts] = useState<Awaited<ReturnType<typeof listProducts>>>([]);
+  const [products, setProducts] = useState<Awaited<ReturnType<typeof searchProducts>>['products']>([]);
+  const [productsHasMore, setProductsHasMore] = useState(false);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, InventoryDraft[]>>({});
   const [requests, setRequests] = useState<AdminOrderRequest[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [ordersHasMore, setOrdersHasMore] = useState(false);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('All');
   const [reviews, setReviews] = useState<AdminReviewItem[]>([]);
   const [trackingDrafts, setTrackingDrafts] = useState<Record<string, { carrier: string; number: string; url: string }>>({});
@@ -80,17 +86,20 @@ export default function AdminScreen() {
 
   const reload = useCallback(async () => {
     try {
-      const [loadedProducts, loadedInventory, loadedRequests, loadedOrders, range, loadedReviews] = await Promise.all([
-        listProducts(),
-        listVariantInventory(),
+      const [productPage, loadedRequests, loadedOrders, range, loadedReviews] = await Promise.all([
+        searchProducts({ limit: ADMIN_PRODUCTS_PAGE_SIZE, offset: 0 }),
         listAdminOrderRequests(),
-        listOrders(),
+        listOrders(ADMIN_ORDERS_PAGE_SIZE, 0),
         getDeliveryRange(),
         listAllReviewsForAdmin().catch(() => [] as AdminReviewItem[]),
       ]);
+      const loadedProducts = productPage.products;
+      const loadedInventory = await listVariantInventory(loadedProducts.map((product) => product.id));
       setReviews(loadedReviews);
       setProducts(loadedProducts);
+      setProductsHasMore(productPage.hasMore);
       setOrders(loadedOrders);
+      setOrdersHasMore(loadedOrders.length === ADMIN_ORDERS_PAGE_SIZE);
       setDrafts(Object.fromEntries(loadedProducts.map((product) => [
         product.id,
         loadedInventory
@@ -110,6 +119,59 @@ export default function AdminScreen() {
       setLoading(false);
     }
   }, []);
+
+  const loadMoreProducts = async () => {
+    if (loadingMoreProducts || !productsHasMore) return;
+    setLoadingMoreProducts(true);
+    setError('');
+    try {
+      const page = await searchProducts({
+        limit: ADMIN_PRODUCTS_PAGE_SIZE,
+        offset: products.length,
+      });
+      const added = page.products;
+      const addedInventory = await listVariantInventory(added.map((product) => product.id));
+      setProducts((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...added.filter((item) => !seen.has(item.id))];
+      });
+      setDrafts((current) => ({
+        ...current,
+        ...Object.fromEntries(added.map((product) => [
+          product.id,
+          addedInventory
+            .filter((variant) => variant.productId === product.id)
+            .map((variant) => ({
+              color: variant.color,
+              quantity: variant.stockQuantity?.toString() ?? '',
+            })),
+        ])),
+      }));
+      setProductsHasMore(page.hasMore);
+    } catch (loadError) {
+      setError(errorMessage(loadError, 'Could not load more products.'));
+    } finally {
+      setLoadingMoreProducts(false);
+    }
+  };
+
+  const loadMoreOrders = async () => {
+    if (loadingMoreOrders || !ordersHasMore) return;
+    setLoadingMoreOrders(true);
+    setError('');
+    try {
+      const next = await listOrders(ADMIN_ORDERS_PAGE_SIZE, orders.length);
+      setOrders((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...next.filter((item) => !seen.has(item.id))];
+      });
+      setOrdersHasMore(next.length === ADMIN_ORDERS_PAGE_SIZE);
+    } catch (loadError) {
+      setError(errorMessage(loadError, 'Could not load more orders.'));
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  };
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -584,6 +646,16 @@ export default function AdminScreen() {
                 </View>
               </View>
             ))}
+            {productsHasMore ? (
+              <View style={styles.spacer}>
+                <ActionButton
+                  title={loadingMoreProducts ? 'Loading more…' : 'Load more products'}
+                  onPress={() => void loadMoreProducts()}
+                  disabled={loadingMoreProducts}
+                  secondary
+                />
+              </View>
+            ) : null}
           </View>
 
           <View style={[styles.section, { backgroundColor: colors.white, borderColor: colors.line }]}>
@@ -741,6 +813,16 @@ export default function AdminScreen() {
                 </View>
               </View>
             ))}
+            {ordersHasMore ? (
+              <View style={styles.spacer}>
+                <ActionButton
+                  title={loadingMoreOrders ? 'Loading more…' : 'Load more orders'}
+                  onPress={() => void loadMoreOrders()}
+                  disabled={loadingMoreOrders}
+                  secondary
+                />
+              </View>
+            ) : null}
           </View>
 
           <View style={[styles.section, { backgroundColor: colors.white, borderColor: colors.line }]}>

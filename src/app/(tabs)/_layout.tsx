@@ -4,14 +4,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePreferences } from '../../store/preferences-context';
 import { useCart, useWishlist } from '../../store/store-context';
 
-type TabName = 'index' | 'shop' | 'wishlist' | 'cart' | 'account';
+type TabName = 'index' | 'shop' | 'wishlist' | 'cart';
 
 const tabItems: { name: TabName; title: string }[] = [
   { name: 'index', title: 'Home' },
   { name: 'shop', title: 'Shop' },
   { name: 'wishlist', title: 'Saved' },
   { name: 'cart', title: 'Cart' },
-  { name: 'account', title: 'Account' },
 ];
 
 function TabIcon({ name, color, focused }: { name: TabName; color: ColorValue; focused: boolean }) {
@@ -44,13 +43,6 @@ function TabIcon({ name, color, focused }: { name: TabName; color: ColorValue; f
         <View style={styles.iconBox}>
           <View style={[styles.bagHandle, { borderColor: color, borderWidth: stroke }]} />
           <View style={[styles.bagBody, { borderColor: color, borderWidth: stroke, backgroundColor: focused ? color : 'transparent' }]} />
-        </View>
-      );
-    case 'account':
-      return (
-        <View style={styles.iconBox}>
-          <View style={[styles.head, { borderColor: color, borderWidth: stroke, backgroundColor: focused ? color : 'transparent' }]} />
-          <View style={[styles.shoulders, { borderColor: color, borderWidth: stroke, borderBottomWidth: 0 }]} />
         </View>
       );
   }
@@ -109,6 +101,13 @@ export default function TabLayout() {
           }}
         />
       ))}
+      <Tabs.Screen
+        name="account"
+        options={{
+          href: null,
+          title: 'Account',
+        }}
+      />
       <Tabs.Screen
         name="orders"
         options={{

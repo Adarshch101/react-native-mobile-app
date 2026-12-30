@@ -367,12 +367,15 @@ export type AdminOrderRequest = OrderRequest & {
   orderStatus: Order['status'];
 };
 
-export async function listAdminOrderRequests(): Promise<AdminOrderRequest[]> {
+export async function listAdminOrderRequests(limit = 30, offset = 0): Promise<AdminOrderRequest[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 100);
+  const safeOffset = Math.max(offset, 0);
   const client = requireSupabase();
   const { data: requestRows, error: requestsError } = await client
     .from('order_requests')
     .select('id, order_id, user_id, request_type, reason, status, admin_note, created_at')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .range(safeOffset, safeOffset + safeLimit - 1);
   if (requestsError) throw requestsError;
   if (!requestRows.length) return [];
 

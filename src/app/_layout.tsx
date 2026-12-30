@@ -10,6 +10,7 @@ import { StoreProvider, useStore } from '../store/store-context';
 import { Notice, serifFont, theme } from '../components/store-ui';
 import { ToastProvider } from '../components/toast';
 import { OfflineBanner } from '../components/offline-banner';
+import { SidebarProvider } from '../components/sidebar-drawer';
 import { errorMessage } from '../lib/error-message';
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -138,7 +139,9 @@ export default function RootLayout() {
         <AuthProvider>
           <StoreProvider>
             <ToastProvider>
-              <AppNavigation />
+              <SidebarProvider>
+                <AppNavigation />
+              </SidebarProvider>
             </ToastProvider>
           </StoreProvider>
         </AuthProvider>

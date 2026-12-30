@@ -277,11 +277,14 @@ export default function ProductDetailScreen() {
   };
 
   const handleAddToCart = () => {
+    if (selectedStock === 0) return;
     triggerHaptic('success');
     const finish = selectedColor || product.colors[0] || 'Default';
-    addProduct(product.id, finish, quantity);
+    const maxQty = selectedStock !== undefined && selectedStock !== null ? Math.min(50, selectedStock) : 50;
+    const safeQty = Math.min(quantity, maxQty);
+    addProduct(product.id, finish, safeQty);
     showToast({
-      message: `Added ${quantity} × ${product.name} to cart.`,
+      message: `Added ${safeQty} × ${product.name} to cart.`,
       actionLabel: 'View cart',
       onAction: () => router.push('/cart'),
     });
@@ -347,7 +350,12 @@ export default function ProductDetailScreen() {
                   onPress={() => {
                     triggerHaptic('light');
                     setColorSelection({ productId: product.id, color });
-                    const variantImage = product.variants?.find((v) => v.color === color)?.imageUrl;
+                    const variantInfo = product.variants?.find((v) => v.color === color);
+                    const nextStock = variantInfo?.stockQuantity ?? product.stockQuantity;
+                    if (nextStock !== undefined && nextStock !== null) {
+                      setQuantity((current) => Math.min(current, nextStock > 0 ? Math.min(50, nextStock) : 1));
+                    }
+                    const variantImage = variantInfo?.imageUrl;
                     if (variantImage) {
                       const matchIdx = productImages.indexOf(variantImage);
                       if (matchIdx >= 0) selectGalleryIndex(matchIdx);
@@ -402,25 +410,16 @@ export default function ProductDetailScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Increase quantity"
-                disabled={selectedStock !== undefined &&
-                  selectedStock !== null &&
-                  quantity >= selectedStock}
+                disabled={quantity >= Math.min(50, selectedStock ?? 50)}
                 hitSlop={4}
                 onPress={() => {
                   triggerHaptic('light');
-                  setQuantity((current) => Math.min(
-                    current + 1,
-                    selectedStock === undefined || selectedStock === null
-                      ? current + 1
-                      : selectedStock,
-                  ));
+                  const maxQty = Math.min(50, selectedStock ?? 50);
+                  setQuantity((current) => Math.min(current + 1, maxQty));
                 }}
                 style={[
                   styles.quantityButton,
-                  selectedStock !== undefined &&
-                    selectedStock !== null &&
-                    quantity >= selectedStock &&
-                    styles.disabled,
+                  quantity >= Math.min(50, selectedStock ?? 50) && styles.disabled,
                 ]}
               >
                 <Text style={[styles.quantityText, { color: colors.ink }]}>＋</Text>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { EmptyState, formatDate, Heading, PageHeader, Screen } from '../../components/store-ui';
+import { ActionButton, EmptyState, formatDate, Heading, PageHeader, Screen } from '../../components/store-ui';
 import { OrderListSkeleton } from '../../components/skeleton';
 import { useAuth } from '../../auth/auth-context';
 import { usePreferences } from '../../store/preferences-context';
@@ -9,11 +9,15 @@ import { errorMessage } from '../../lib/error-message';
 import { listOrders } from '../../services/orders-api';
 import type { Order } from '../../store/commerce';
 
+const ORDERS_PAGE_SIZE = 20;
+
 export default function OrdersScreen() {
   const { user } = useAuth();
   const { colors, formatPrice } = usePreferences();
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersForUser, setOrdersForUser] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -23,8 +27,9 @@ export default function OrdersScreen() {
       return;
     }
     try {
-      const items = await listOrders();
+      const items = await listOrders(ORDERS_PAGE_SIZE, 0);
       setOrders(items);
+      setHasMore(items.length === ORDERS_PAGE_SIZE);
       setOrdersForUser(user.id);
       setError('');
     } catch (loadError) {
@@ -34,6 +39,24 @@ export default function OrdersScreen() {
       setRefreshing(false);
     }
   }, [user]);
+
+  const loadMoreOrders = async () => {
+    if (!user || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await listOrders(ORDERS_PAGE_SIZE, orders.length);
+      setOrders((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        return [...current, ...next.filter((item) => !seen.has(item.id))];
+      });
+      setHasMore(next.length === ORDERS_PAGE_SIZE);
+      setError('');
+    } catch (loadError) {
+      setError(errorMessage(loadError, 'Could not load more orders.'));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -118,13 +141,26 @@ export default function OrdersScreen() {
                 </Text>
                 <View style={styles.orderBottom}>
                   <Text style={[styles.total, { color: colors.ink }]}>
-                    {formatPrice(order.subtotal - order.discountAmount)}
+                    {formatPrice(
+                      Math.max(
+                        0,
+                        order.subtotal - order.discountAmount - (order.promoDiscountAmount ?? 0),
+                      ) + (order.shippingAmount ?? 0) + (order.taxAmount ?? 0),
+                    )}
                   </Text>
                   <Text style={[styles.view, { color: colors.green }]}>View order →</Text>
                 </View>
               </Pressable>
             </Link>
           ))}
+          {hasMore ? (
+            <ActionButton
+              title={loadingMore ? 'Loading more…' : 'Load more orders'}
+              onPress={() => void loadMoreOrders()}
+              disabled={loadingMore}
+              secondary
+            />
+          ) : null}
           <Text style={[styles.note, { color: colors.muted }]}>
             Order history is stored in your Supabase account. Pull down to refresh.
           </Text>

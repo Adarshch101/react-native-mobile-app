@@ -67,7 +67,16 @@ export default function CartScreen() {
           </View>
 
           <View style={[styles.items, { backgroundColor: colors.white, borderColor: colors.line }]}>
-            {items.map(({ key, color, product, quantity }, index) => product && (
+            {items.map(({ key, color, product, quantity }, index) => {
+              if (!product) return null;
+              const availableStock = product.variants?.find((variant) => variant.color === color)?.stockQuantity
+                ?? product.stockQuantity;
+              const maxQty = availableStock !== undefined && availableStock !== null
+                ? Math.min(50, availableStock)
+                : 50;
+              const exceedsStock = availableStock !== undefined && availableStock !== null && quantity > availableStock;
+              const lowStock = availableStock !== undefined && availableStock !== null && availableStock > 0 && availableStock <= 5;
+              return (
               <View
                 key={key}
                 style={[
@@ -92,6 +101,17 @@ export default function CartScreen() {
                   <Text style={[styles.name, { color: colors.ink }]} numberOfLines={2}>{product.name}</Text>
                   {color ? <Text style={[styles.variant, { color: colors.muted }]}>Color: {color}</Text> : null}
                   <Text style={[styles.price, { color: colors.ink }]}>{formatPrice(product.price)}</Text>
+                  {availableStock === 0 ? (
+                    <Text style={[styles.variant, { color: colors.danger, fontWeight: '600' }]}>Out of stock</Text>
+                  ) : exceedsStock ? (
+                    <Text style={[styles.variant, { color: colors.danger, fontWeight: '600' }]}>
+                      Only {availableStock} left — reduce quantity before checkout
+                    </Text>
+                  ) : lowStock ? (
+                    <Text style={[styles.variant, { color: colors.orange, fontWeight: '600' }]}>
+                      Only {availableStock} left
+                    </Text>
+                  ) : null}
                   <View style={[styles.quantity, { borderColor: colors.line }]}>
                     <Pressable
                       accessibilityRole="button"
@@ -109,14 +129,14 @@ export default function CartScreen() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Add one ${product.name}`}
-                      accessibilityState={{ disabled: quantity >= 50 }}
-                      disabled={quantity >= 50}
+                      accessibilityState={{ disabled: quantity >= maxQty }}
+                      disabled={quantity >= maxQty}
                       hitSlop={4}
                       onPress={() => {
                         triggerHaptic('light');
                         changeQuantity(key, 1);
                       }}
-                      style={[styles.quantityButton, quantity >= 50 && styles.disabledButton]}
+                      style={[styles.quantityButton, quantity >= maxQty && styles.disabledButton]}
                     >
                       <Text style={[styles.quantityText, { color: colors.ink }]}>＋</Text>
                     </Pressable>
@@ -135,7 +155,8 @@ export default function CartScreen() {
                   <Text style={[styles.removeText, { color: colors.muted }]}>×</Text>
                 </Pressable>
               </View>
-            ))}
+              );
+            })}
           </View>
           <View style={[styles.summary, { backgroundColor: colors.white, borderColor: colors.line }]}>
             <View style={styles.summaryRow}>

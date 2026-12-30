@@ -69,7 +69,22 @@ function isProduct(value: unknown): value is Product {
 
 function mergeCatalog(current: Product[], incoming: Product[], pinnedIds: ReadonlySet<string> = new Set()): Product[] {
   const productsById = new Map(current.map((product) => [product.id, product]));
-  incoming.forEach((product) => productsById.set(product.id, product));
+  incoming.forEach((product) => {
+    const existing = productsById.get(product.id);
+    productsById.set(
+      product.id,
+      existing
+        ? {
+            ...existing,
+            ...product,
+            averageRating: product.averageRating ?? existing.averageRating,
+            reviewCount: product.reviewCount ?? existing.reviewCount,
+            variants: product.variants ?? existing.variants,
+            stockQuantity: product.stockQuantity ?? existing.stockQuantity,
+          }
+        : product,
+    );
+  });
   const allProducts = [...productsById.values()];
   const pinned = allProducts.filter((product) => pinnedIds.has(product.id));
   const remaining = allProducts.filter((product) => !pinnedIds.has(product.id));

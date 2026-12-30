@@ -1,10 +1,14 @@
 -- Extend place_order to validate promo codes atomically and persist
 -- shipping_amount, tax_amount, promo_code, and promo_discount_amount on orders.
+-- Note: do NOT add DEFAULT NULL to p_promo_code, or Postgres treats the 3-arg
+-- call public.place_order(jsonb, jsonb, integer) as ambiguous.
+drop function if exists public.place_order(jsonb, jsonb, integer, text);
+
 create or replace function public.place_order(
   p_items jsonb,
   p_shipping_address jsonb,
   p_points_to_redeem integer,
-  p_promo_code text default null
+  p_promo_code text
 )
 returns uuid
 language plpgsql

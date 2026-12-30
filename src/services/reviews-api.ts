@@ -19,14 +19,19 @@ export type ProductReview = {
 export async function listProductReviews(
   productId: string,
   currentUserId: string | null = null,
+  limit = 50,
+  offset = 0,
 ): Promise<ProductReview[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 100);
+  const safeOffset = Math.max(offset, 0);
   const client = requireSupabase();
   const [{ data, error }, votesResult] = await Promise.all([
     client
       .from('reviews')
       .select('id, user_id, product_id, author_name, rating, comment, photos, helpful_count, created_at')
       .eq('product_id', productId)
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .range(safeOffset, safeOffset + safeLimit - 1),
     currentUserId
       ? client
           .from('review_helpful_votes')
@@ -40,7 +45,8 @@ export async function listProductReviews(
       .from('reviews')
       .select('id, user_id, product_id, author_name, rating, comment, created_at')
       .eq('product_id', productId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .range(safeOffset, safeOffset + safeLimit - 1);
     if (fallback.error) throw fallback.error;
     return fallback.data.map((review) => ({
       id: review.id,
@@ -123,12 +129,14 @@ export type AdminReviewItem = {
   createdAt: string;
 };
 
-export async function listAllReviewsForAdmin(limit = 30): Promise<AdminReviewItem[]> {
+export async function listAllReviewsForAdmin(limit = 30, offset = 0): Promise<AdminReviewItem[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 100);
+  const safeOffset = Math.max(offset, 0);
   const { data, error } = await requireSupabase()
     .from('reviews')
     .select('id, product_id, author_name, rating, comment, created_at')
     .order('created_at', { ascending: false })
-    .limit(limit);
+    .range(safeOffset, safeOffset + safeLimit - 1);
   if (error) throw error;
   return data.map((row) => ({
     id: row.id,

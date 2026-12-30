@@ -142,21 +142,63 @@ export async function listProductCategories(): Promise<string[]> {
 }
 
 export async function listProducts(): Promise<Product[]> {
-  const page = await searchProducts({ limit: 48 });
-  if (page.hasMore) throw new Error('The catalogue is too large to load as a single page.');
-  return page.products;
+  const pageSize = 48;
+  const maxProducts = 500;
+  const allProducts: Product[] = [];
+  let offset = 0;
+  while (allProducts.length < maxProducts) {
+    const page = await searchProducts({ limit: pageSize, offset });
+    allProducts.push(...page.products);
+    if (!page.hasMore || page.products.length === 0) break;
+    offset += page.products.length;
+  }
+  return allProducts;
+}
+
+function resolveVariantStock(
+  baseStock: number | null,
+  variants: { stockQuantity: number | null }[],
+): number | null {
+  if (variants.length > 0 && variants.every((variant) => variant.stockQuantity !== null)) {
+    return variants.reduce((sum, variant) => sum + (variant.stockQuantity ?? 0), 0);
+  }
+  return baseStock;
 }
 
 export async function getProductsByIds(productIds: string[]): Promise<Product[]> {
   if (!productIds.length) return [];
   return measurePerformance('products.byIds', async () => {
-    const { data, error } = await requireSupabase()
-      .from('products')
-      .select(productColumns)
-      .eq('active', true)
-      .in('id', productIds);
+    const client = requireSupabase();
+    const [{ data, error }, { data: variantRows, error: variantError }] = await Promise.all([
+      client
+        .from('products')
+        .select(productColumns)
+        .eq('active', true)
+        .in('id', productIds),
+      client
+        .from('product_variants')
+        .select('product_id, color, stock_quantity')
+        .in('product_id', productIds)
+        .eq('active', true)
+        .order('color'),
+    ]);
     if (error) throw error;
-    return data.map(asProduct);
+    const variantsByProduct = new Map<string, { color: string; stockQuantity: number | null }[]>();
+    if (!variantError && variantRows) {
+      for (const variant of variantRows) {
+        const list = variantsByProduct.get(variant.product_id) ?? [];
+        list.push({ color: variant.color, stockQuantity: variant.stock_quantity });
+        variantsByProduct.set(variant.product_id, list);
+      }
+    }
+    return data.map((row) => {
+      const variants = variantsByProduct.get(row.id) ?? [];
+      return {
+        ...asProduct(row),
+        ...(variants.length ? { variants } : {}),
+        stockQuantity: resolveVariantStock(row.stock_quantity, variants),
+      };
+    });
   });
 }
 
@@ -187,21 +229,25 @@ export async function getProduct(productId: string): Promise<Product | null> {
           .eq('active', true)
           .order('color');
         if (fallback.error) throw fallback.error;
-        return {
-          ...asProduct(data),
-          variants: fallback.data.map((variant) => ({
-            color: variant.color,
-            stockQuantity: variant.stock_quantity,
-          })),
-        };
-      }
-      return {
-        ...asProduct(data),
-        variants: variantRows.map((variant) => ({
+        const variants = fallback.data.map((variant) => ({
           color: variant.color,
           stockQuantity: variant.stock_quantity,
-          imageUrl: variant.image_url,
-        })),
+        }));
+        return {
+          ...asProduct(data),
+          stockQuantity: resolveVariantStock(data.stock_quantity, variants),
+          variants,
+        };
+      }
+      const variants = variantRows.map((variant) => ({
+        color: variant.color,
+        stockQuantity: variant.stock_quantity,
+        imageUrl: variant.image_url,
+      }));
+      return {
+        ...asProduct(data),
+        stockQuantity: resolveVariantStock(data.stock_quantity, variants),
+        variants,
       };
     }),
   );
@@ -348,11 +394,16 @@ export async function setProductVariantInventory(
   }
 }
 
-export async function listVariantInventory(): Promise<VariantInventory[]> {
-  const { data, error } = await requireSupabase()
+export async function listVariantInventory(productIds?: string[]): Promise<VariantInventory[]> {
+  if (productIds && !productIds.length) return [];
+  let query = requireSupabase()
     .from('product_variants')
     .select('product_id, color, stock_quantity')
-    .eq('active', true)
+    .eq('active', true);
+  if (productIds?.length) {
+    query = query.in('product_id', productIds);
+  }
+  const { data, error } = await query
     .order('product_id')
     .order('color');
   if (error) throw error;

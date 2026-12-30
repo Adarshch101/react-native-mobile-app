@@ -10,12 +10,14 @@ export type AppNotification = {
   createdAt: string;
 };
 
-export async function listNotifications(): Promise<AppNotification[]> {
+export async function listNotifications(limit = 30, offset = 0): Promise<AppNotification[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 100);
+  const safeOffset = Math.max(offset, 0);
   const { data, error } = await requireSupabase()
     .from('user_notifications')
     .select('id, title, body, kind, related_path, read_at, created_at')
     .order('created_at', { ascending: false })
-    .limit(50);
+    .range(safeOffset, safeOffset + safeLimit - 1);
   if (error) throw error;
   return data.map((row) => ({
     id: row.id,

@@ -58,12 +58,19 @@ export function CachedImage({
             transition={160}
             recyclingKey={recyclingKey ?? uri}
             accessibilityLabel={label}
+            onLoadStart={() => {
+              imageStartedAt.current = Date.now();
+            }}
             onLoad={() => {
-              recordPerformance('image.load', Date.now() - imageStartedAt.current);
+              if (imageStartedAt.current > 0) {
+                recordPerformance('image.load', Date.now() - imageStartedAt.current);
+              }
               setLoadedUri(imageUri);
             }}
             onError={() => {
-              recordPerformance('image.load', Date.now() - imageStartedAt.current, 'error');
+              if (imageStartedAt.current > 0) {
+                recordPerformance('image.load', Date.now() - imageStartedAt.current, 'error');
+              }
               setFailedUri(imageUri);
             }}
           />

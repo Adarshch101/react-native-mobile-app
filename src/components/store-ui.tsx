@@ -23,6 +23,7 @@ import { triggerHaptic } from '../lib/haptics';
 import { usePreferences } from '../store/preferences-context';
 import { useCart, useWishlist } from '../store/store-context';
 import { CachedImage } from './cached-image';
+import { useSidebar } from './sidebar-drawer';
 import { useToast } from './toast';
 
 export const theme = {
@@ -122,11 +123,12 @@ export function Screen({
   );
 }
 
-function BagGlyph({ color }: { color: string }) {
+function MenuGlyph({ color }: { color: string }) {
   return (
-    <View style={styles.bagIcon}>
-      <View style={[styles.bagHandle, { borderColor: color }]} />
-      <View style={[styles.bagBody, { borderColor: color }]} />
+    <View style={styles.menuIcon}>
+      <View style={[styles.menuLine, { backgroundColor: color }]} />
+      <View style={[styles.menuLineShort, { backgroundColor: color }]} />
+      <View style={[styles.menuLine, { backgroundColor: color }]} />
     </View>
   );
 }
@@ -138,7 +140,7 @@ export const PageHeader = memo(function PageHeader({
   title?: string;
   subtitle?: string;
 }) {
-  const { cartCount } = useCart();
+  const { openSidebar } = useSidebar();
   const { colors } = usePreferences();
   return (
     <View style={styles.pageHeader}>
@@ -146,16 +148,14 @@ export const PageHeader = memo(function PageHeader({
         <Text style={[styles.brand, { color: colors.ink }]}>{title}<Text style={[styles.brandDot, { color: colors.orange }]}>.</Text></Text>
         {subtitle ? <Text style={[styles.pageSubtitle, { color: colors.muted }]} numberOfLines={2}>{subtitle}</Text> : null}
       </View>
-      <Link href="/cart" asChild>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}`}
-          style={StyleSheet.flatten([styles.cartShortcut, { backgroundColor: colors.white, borderColor: colors.line }])}
-        >
-          <BagGlyph color={colors.green} />
-          <Text style={[styles.cartShortcutCount, { color: colors.green }]}>{cartCount}</Text>
-        </Pressable>
-      </Link>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open menu"
+        onPress={openSidebar}
+        style={[styles.menuShortcut, { backgroundColor: colors.white, borderColor: colors.line }]}
+      >
+        <MenuGlyph color={colors.green} />
+      </Pressable>
     </View>
   );
 });
@@ -558,30 +558,19 @@ const styles = StyleSheet.create({
   },
   brandDot: { color: theme.orange },
   pageSubtitle: { color: theme.muted, fontSize: 13, lineHeight: 18, marginTop: 2 },
-  cartShortcut: {
-    minWidth: 58,
-    minHeight: 44,
-    flexDirection: 'row',
+  menuShortcut: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.white,
     borderWidth: 1,
     borderColor: theme.line,
     borderRadius: 14,
-    paddingHorizontal: 12,
   },
-  bagIcon: { width: 16, height: 17, alignItems: 'center', justifyContent: 'center' },
-  bagHandle: {
-    width: 7,
-    height: 5,
-    borderWidth: 1.5,
-    borderBottomWidth: 0,
-    borderTopLeftRadius: 3.5,
-    borderTopRightRadius: 3.5,
-    marginBottom: -1,
-  },
-  bagBody: { width: 14, height: 11, borderWidth: 1.5, borderRadius: 2 },
-  cartShortcutCount: { color: theme.green, fontWeight: '700', fontSize: 14, marginLeft: 7 },
+  menuIcon: { width: 18, height: 14, justifyContent: 'space-between', alignItems: 'flex-end' },
+  menuLine: { width: 18, height: 2, borderRadius: 1 },
+  menuLineShort: { width: 12, height: 2, borderRadius: 1 },
   heading: { marginBottom: 18 },
   kicker: {
     color: theme.green,

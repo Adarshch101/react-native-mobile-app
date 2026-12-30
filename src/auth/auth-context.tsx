@@ -10,11 +10,15 @@ import {
 } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+export type UserRole = 'user' | 'admin';
+
 type AuthContextValue = {
   configured: boolean;
   loading: boolean;
   user: User | null;
   session: Session | null;
+  role: UserRole;
+  isAdmin: boolean;
   sessionError: string | null;
   clearSessionError: () => void;
 };
@@ -55,17 +59,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const value = useMemo<AuthContextValue>(
-    () => ({
+  const value = useMemo<AuthContextValue>(() => {
+    const user = session?.user ?? null;
+    const isAdmin = Array.isArray(user?.app_metadata?.roles) && user.app_metadata.roles.includes('admin');
+    return {
       configured: isSupabaseConfigured,
       loading,
-      user: session?.user ?? null,
+      user,
       session,
+      role: isAdmin ? 'admin' : 'user',
+      isAdmin,
       sessionError,
       clearSessionError: () => setSessionError(null),
-    }),
-    [loading, session, sessionError],
-  );
+    };
+  }, [loading, session, sessionError]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
