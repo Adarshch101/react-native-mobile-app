@@ -1,16 +1,42 @@
-import { Stack, router } from 'expo-router';
+import { Stack, router, type ErrorBoundaryProps } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../auth/auth-context';
+import { PreferencesProvider, usePreferences } from '../store/preferences-context';
 import { StoreProvider, useStore } from '../store/store-context';
-import { Notice, theme } from '../components/store-ui';
+import { Notice, serifFont, theme } from '../components/store-ui';
+import { ToastProvider } from '../components/toast';
+import { OfflineBanner } from '../components/offline-banner';
 import { errorMessage } from '../lib/error-message';
+
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <SafeAreaProvider>
+      <View style={styles.errorScreen}>
+        <StatusBar style="dark" />
+        <Text style={styles.errorGlyph}>✳</Text>
+        <Text style={styles.errorTitle}>Something went sideways.</Text>
+        <Text style={styles.errorBody}>
+          {error?.message || 'An unexpected error interrupted this screen.'}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void retry()}
+          style={styles.errorButton}
+        >
+          <Text style={styles.errorButtonText}>Try again</Text>
+        </Pressable>
+      </View>
+    </SafeAreaProvider>
+  );
+}
 
 function AppNavigation() {
   const insets = useSafeAreaInsets();
+  const { colors, isDark } = usePreferences();
   const {
     hydrated,
     storageError,
@@ -46,52 +72,60 @@ function AppNavigation() {
 
   if (!hydrated) {
     return (
-      <View style={[styles.loading, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <StatusBar style="dark" />
-        <ActivityIndicator size="large" color={theme.green} />
-        <Text style={styles.loadingText}>Getting your good things ready…</Text>
+      <View
+        style={[
+          styles.loading,
+          { backgroundColor: colors.paper, paddingTop: insets.top, paddingBottom: insets.bottom },
+        ]}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ActivityIndicator size="large" color={colors.green} />
+        <Text style={[styles.loadingText, { color: colors.muted }]}>Getting your good things ready…</Text>
       </View>
     );
   }
 
   return (
-    <View style={styles.app}>
-      <StatusBar style="dark" />
-      {hasNotice ? (
-        <View style={[styles.notices, { paddingTop: Math.max(insets.top, 8) }]}>
-          {storageError ? (
-            <Notice
-              message={storageError}
-              onDismiss={clearStorageError}
-              actionTitle={storageError.startsWith('Shopping sync failed:') ? 'Retry sync' : undefined}
-              onAction={storageError.startsWith('Shopping sync failed:') ? () => void retryShoppingSync() : undefined}
-            />
-          ) : null}
-          {catalogError ? (
-            <Notice
-              message={catalogError}
-              onDismiss={clearCatalogError}
-              actionTitle="Retry"
-              onAction={() => void refreshCatalog()}
-            />
-          ) : null}
-          {sessionError ? (
-            <Notice message={sessionError} onDismiss={clearSessionError} />
-          ) : null}
-          {notificationError ? (
-            <Notice message={notificationError} onDismiss={() => setNotificationError(null)} />
-          ) : null}
-        </View>
-      ) : null}
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.paper } }}>
+    <View style={[styles.app, { backgroundColor: colors.paper }]}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <View style={[styles.notices, { backgroundColor: colors.paper, paddingTop: hasNotice ? Math.max(insets.top, 8) : 0 }]}>
+        <OfflineBanner hasError={Boolean(catalogError)} />
+        {storageError ? (
+          <Notice
+            message={storageError}
+            onDismiss={clearStorageError}
+            actionTitle={storageError.startsWith('Shopping sync failed:') ? 'Retry sync' : undefined}
+            onAction={storageError.startsWith('Shopping sync failed:') ? () => void retryShoppingSync() : undefined}
+          />
+        ) : null}
+        {catalogError ? (
+          <Notice
+            message={catalogError}
+            onDismiss={clearCatalogError}
+            actionTitle="Retry"
+            onAction={() => void refreshCatalog()}
+          />
+        ) : null}
+        {sessionError ? (
+          <Notice message={sessionError} onDismiss={clearSessionError} />
+        ) : null}
+        {notificationError ? (
+          <Notice message={notificationError} onDismiss={() => setNotificationError(null)} />
+        ) : null}
+      </View>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="product/[id]" options={{ presentation: 'card' }} />
         <Stack.Screen name="discover" options={{ presentation: 'card' }} />
         <Stack.Screen name="checkout" options={{ presentation: 'card' }} />
         <Stack.Screen name="orders/[id]" options={{ presentation: 'card' }} />
+        <Stack.Screen name="addresses" options={{ presentation: 'card' }} />
+        <Stack.Screen name="alerts" options={{ presentation: 'card' }} />
+        <Stack.Screen name="notifications" options={{ presentation: 'card' }} />
         <Stack.Screen name="admin" options={{ presentation: 'card' }} />
         <Stack.Screen name="compare" options={{ presentation: 'card' }} />
         <Stack.Screen name="auth/callback" options={{ presentation: 'card' }} />
+        <Stack.Screen name="auth/reset-password" options={{ presentation: 'card' }} />
       </Stack>
     </View>
   );
@@ -100,11 +134,15 @@ function AppNavigation() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <StoreProvider>
-          <AppNavigation />
-        </StoreProvider>
-      </AuthProvider>
+      <PreferencesProvider>
+        <AuthProvider>
+          <StoreProvider>
+            <ToastProvider>
+              <AppNavigation />
+            </ToastProvider>
+          </StoreProvider>
+        </AuthProvider>
+      </PreferencesProvider>
     </SafeAreaProvider>
   );
 }
@@ -123,4 +161,23 @@ const styles = StyleSheet.create({
     backgroundColor: theme.paper,
   },
   loadingText: { color: theme.muted, fontSize: 14, marginTop: 12 },
+  errorScreen: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    backgroundColor: theme.paper,
+  },
+  errorGlyph: { color: theme.green, fontSize: 38, marginBottom: 12 },
+  errorTitle: { color: theme.ink, fontFamily: serifFont, fontSize: 24, textAlign: 'center' },
+  errorBody: { color: theme.muted, fontSize: 14, lineHeight: 20, textAlign: 'center', marginTop: 8, marginBottom: 20 },
+  errorButton: {
+    minHeight: 48,
+    paddingHorizontal: 24,
+    borderRadius: 12,
+    backgroundColor: theme.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorButtonText: { color: theme.white, fontSize: 14, fontWeight: '700' },
 });

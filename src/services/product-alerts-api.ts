@@ -5,6 +5,11 @@ export type ProductAlert = {
   watchForRestock: boolean;
 };
 
+export type SavedProductAlert = ProductAlert & {
+  productId: string;
+  createdAt: string;
+};
+
 export async function getProductAlert(productId: string): Promise<ProductAlert | null> {
   const { data, error } = await requireSupabase()
     .from('product_alerts')
@@ -13,8 +18,25 @@ export async function getProductAlert(productId: string): Promise<ProductAlert |
     .maybeSingle();
   if (error) throw error;
   return data
-    ? { priceBelow: data.price_below === null ? null : Number(data.price_below), watchForRestock: data.watch_for_restock }
+    ? {
+        priceBelow: data.price_below === null ? null : Number(data.price_below),
+        watchForRestock: data.watch_for_restock,
+      }
     : null;
+}
+
+export async function listAllProductAlerts(): Promise<SavedProductAlert[]> {
+  const { data, error } = await requireSupabase()
+    .from('product_alerts')
+    .select('product_id, price_below, watch_for_restock, created_at')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data.map((row) => ({
+    productId: row.product_id,
+    priceBelow: row.price_below === null ? null : Number(row.price_below),
+    watchForRestock: row.watch_for_restock,
+    createdAt: row.created_at,
+  }));
 }
 
 export async function saveProductAlert(

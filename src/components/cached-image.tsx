@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  View,
+  type ImageStyle,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { optimizedImageUrl } from '../lib/optimized-image-url';
 import { recordPerformance } from '../lib/performance-monitor';
@@ -8,14 +16,18 @@ export function CachedImage({
   uri,
   label,
   style,
+  containerStyle,
   contentFit = 'cover',
   imageWidth = 720,
+  recyclingKey,
 }: {
   uri: string;
   label: string;
   style: StyleProp<ImageStyle>;
+  containerStyle?: StyleProp<ViewStyle>;
   contentFit?: 'cover' | 'contain' | 'fill';
   imageWidth?: number;
+  recyclingKey?: string;
 }) {
   const [loadedUri, setLoadedUri] = useState('');
   const [failedUri, setFailedUri] = useState('');
@@ -29,7 +41,7 @@ export function CachedImage({
   }, [imageUri]);
 
   return (
-    <View style={styles.frame}>
+    <View style={[styles.frame, containerStyle ?? styles.fill]}>
       {failed ? (
         <View accessibilityLabel={`${label} image unavailable`} style={styles.fallback}>
           <Text style={styles.fallbackGlyph}>✳</Text>
@@ -41,11 +53,10 @@ export function CachedImage({
             source={{ uri: imageUri }}
             style={style}
             contentFit={contentFit}
-            cachePolicy="disk"
+            cachePolicy="memory-disk"
             allowDownscaling
-            loading="lazy"
             transition={160}
-            recyclingKey={imageUri}
+            recyclingKey={recyclingKey ?? uri}
             accessibilityLabel={label}
             onLoad={() => {
               recordPerformance('image.load', Date.now() - imageStartedAt.current);
@@ -68,7 +79,8 @@ export function CachedImage({
 }
 
 const styles = StyleSheet.create({
-  frame: { width: '100%', height: '100%', overflow: 'hidden', backgroundColor: '#E8ECE5' },
+  frame: { overflow: 'hidden', backgroundColor: '#E8ECE5' },
+  fill: { width: '100%', height: '100%' },
   loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   fallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E8ECE5' },
   fallbackGlyph: { color: '#3D5946', fontSize: 25 },

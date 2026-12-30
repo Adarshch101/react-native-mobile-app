@@ -26,6 +26,7 @@ export type Product = {
 export type ProductVariant = {
   color: string;
   stockQuantity: number | null;
+  imageUrl?: string | null;
 };
 
 export const products: Product[] = [
@@ -191,6 +192,7 @@ export function recommendProducts(
     ...signals.wishlistIds,
     ...signals.purchasedIds,
   ]);
+  const signalPrices: number[] = [];
   const addSignal = (ids: string[], weight: number) => {
     ids.forEach((id) => {
       const product = productById.get(id);
@@ -199,12 +201,16 @@ export function recommendProducts(
           product.category,
           (categoryScores.get(product.category) ?? 0) + weight,
         );
+        signalPrices.push(product.price);
       }
     });
   };
   addSignal(signals.viewedIds, 1);
   addSignal(signals.wishlistIds, 2);
   addSignal(signals.purchasedIds, 3);
+  const averageSignalPrice = signalPrices.length
+    ? signalPrices.reduce((sum, p) => sum + p, 0) / signalPrices.length
+    : null;
 
   return catalog
     .filter((product) =>
@@ -217,6 +223,11 @@ export function recommendProducts(
       if (categoryDifference) return categoryDifference;
       const ratingDifference = (right.averageRating ?? 0) - (left.averageRating ?? 0);
       if (ratingDifference) return ratingDifference;
+      if (averageSignalPrice !== null) {
+        const leftGap = Math.abs(left.price - averageSignalPrice);
+        const rightGap = Math.abs(right.price - averageSignalPrice);
+        if (Math.abs(leftGap - rightGap) > 5) return leftGap - rightGap;
+      }
       const reviewDifference = (right.reviewCount ?? 0) - (left.reviewCount ?? 0);
       if (reviewDifference) return reviewDifference;
       return left.name.localeCompare(right.name);
@@ -224,10 +235,12 @@ export function recommendProducts(
     .slice(0, Math.max(0, limit));
 }
 
+const usdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 2,
+});
+
 export function formatMoney(amount: number) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 2,
-  }).format(amount);
+  return usdFormatter.format(amount);
 }

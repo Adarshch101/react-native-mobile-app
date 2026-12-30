@@ -1,10 +1,12 @@
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { memo, useEffect, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
+  Animated,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,9 +18,12 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
-import { formatMoney, type Product } from '../data/products';
-import { useStore } from '../store/store-context';
+import type { Product } from '../data/products';
+import { triggerHaptic } from '../lib/haptics';
+import { usePreferences } from '../store/preferences-context';
+import { useCart, useWishlist } from '../store/store-context';
 import { CachedImage } from './cached-image';
+import { useToast } from './toast';
 
 export const theme = {
   ink: '#20231F',
@@ -53,19 +58,24 @@ export function Screen({
   edges = ['top', 'left', 'right', 'bottom'],
   keyboardAware = false,
   contentStyle,
+  refreshing,
+  onRefresh,
 }: {
   children: ReactNode;
   scroll?: boolean;
   edges?: Edge[];
   keyboardAware?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }) {
   const { width } = useWindowDimensions();
+  const { colors } = usePreferences();
   const sidePadding = width >= 900 ? 32 : 16;
 
   if (!scroll) {
     return (
-      <SafeAreaView edges={edges} style={styles.screen}>
+      <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: colors.paper }]}>
         <View style={[styles.nonScrollContent, contentStyle]}>{children}</View>
       </SafeAreaView>
     );
@@ -81,13 +91,23 @@ export function Screen({
       ]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl
+            refreshing={Boolean(refreshing)}
+            onRefresh={onRefresh}
+            tintColor={colors.green}
+            colors={[colors.green]}
+          />
+        ) : undefined
+      }
     >
       {children}
     </ScrollView>
   );
 
   return (
-    <SafeAreaView edges={edges} style={styles.screen}>
+    <SafeAreaView edges={edges} style={[styles.screen, { backgroundColor: colors.paper }]}>
       {keyboardAware ? (
         <KeyboardAvoidingView
           style={styles.flex}
@@ -111,33 +131,34 @@ function BagGlyph({ color }: { color: string }) {
   );
 }
 
-export function PageHeader({
+export const PageHeader = memo(function PageHeader({
   title = 'goodkind',
   subtitle,
 }: {
   title?: string;
   subtitle?: string;
 }) {
-  const { cartCount } = useStore();
+  const { cartCount } = useCart();
+  const { colors } = usePreferences();
   return (
     <View style={styles.pageHeader}>
       <View style={styles.pageHeaderCopy}>
-        <Text style={styles.brand}>{title}<Text style={styles.brandDot}>.</Text></Text>
-        {subtitle ? <Text style={styles.pageSubtitle} numberOfLines={2}>{subtitle}</Text> : null}
+        <Text style={[styles.brand, { color: colors.ink }]}>{title}<Text style={[styles.brandDot, { color: colors.orange }]}>.</Text></Text>
+        {subtitle ? <Text style={[styles.pageSubtitle, { color: colors.muted }]} numberOfLines={2}>{subtitle}</Text> : null}
       </View>
       <Link href="/cart" asChild>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}`}
-          style={styles.cartShortcut}
+          style={StyleSheet.flatten([styles.cartShortcut, { backgroundColor: colors.white, borderColor: colors.line }])}
         >
-          <BagGlyph color={theme.green} />
-          <Text style={styles.cartShortcutCount}>{cartCount}</Text>
+          <BagGlyph color={colors.green} />
+          <Text style={[styles.cartShortcutCount, { color: colors.green }]}>{cartCount}</Text>
         </Pressable>
       </Link>
     </View>
   );
-}
+});
 
 export function Heading({
   kicker,
@@ -151,11 +172,12 @@ export function Heading({
   style?: StyleProp<ViewStyle>;
 }) {
   const { width } = useWindowDimensions();
+  const { colors } = usePreferences();
   return (
     <View style={[styles.heading, style]}>
-      {kicker ? <Text style={styles.kicker}>{kicker}</Text> : null}
-      <Text style={[styles.headingTitle, width < 380 && styles.headingTitleCompact]}>{title}</Text>
-      {description ? <Text style={styles.body}>{description}</Text> : null}
+      {kicker ? <Text style={[styles.kicker, { color: colors.green }]}>{kicker}</Text> : null}
+      <Text style={[styles.headingTitle, { color: colors.ink }, width < 380 && styles.headingTitleCompact]}>{title}</Text>
+      {description ? <Text style={[styles.body, { color: colors.muted }]}>{description}</Text> : null}
     </View>
   );
 }
@@ -175,24 +197,48 @@ export function ActionButton({
   accessibilityLabel?: string;
   accessibilityHint?: string;
 }) {
+  const { colors } = usePreferences();
+  const [scale] = useState(() => new Animated.Value(1));
+  const animateTo = (toValue: number) => {
+    Animated.spring(scale, {
+      toValue,
+      useNativeDriver: true,
+      speed: 40,
+      bounciness: 6,
+    }).start();
+  };
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={[
-        styles.actionButton,
-        secondary && styles.actionButtonSecondary,
-        disabled && styles.buttonDisabled,
-      ]}
-    >
-      <Text style={[styles.actionButtonText, secondary && styles.actionButtonTextSecondary]}>
-        {title}
-      </Text>
-    </Pressable>
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPressIn={() => animateTo(0.97)}
+        onPressOut={() => animateTo(1)}
+        onPress={() => {
+          triggerHaptic('light');
+          onPress();
+        }}
+        style={[
+          styles.actionButton,
+          { backgroundColor: colors.green },
+          secondary && { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line },
+          disabled && styles.buttonDisabled,
+        ]}
+      >
+        <Text
+          style={[
+            styles.actionButtonText,
+            { color: colors.isDark && !secondary ? '#141714' : theme.white },
+            secondary && { color: colors.ink },
+          ]}
+        >
+          {title}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -201,22 +247,24 @@ export function TextField({
   error,
   ...props
 }: TextInputProps & { label: string; error?: string }) {
+  const { colors } = usePreferences();
   return (
     <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text style={[styles.fieldLabel, { color: colors.ink }]}>{label}</Text>
       <TextInput
         {...props}
         accessibilityLabel={props.accessibilityLabel ?? label}
         accessibilityHint={props.accessibilityHint ?? error}
-        placeholderTextColor="#9A9D96"
+        placeholderTextColor={colors.muted}
         style={[
           styles.input,
-          props.editable === false && styles.inputDisabled,
+          { backgroundColor: colors.white, borderColor: colors.line, color: colors.ink },
+          props.editable === false && { backgroundColor: colors.paper, color: colors.muted },
           props.multiline && styles.multiline,
           props.style,
         ]}
       />
-      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
+      {error ? <Text style={[styles.fieldError, { color: colors.danger }]}>{error}</Text> : null}
     </View>
   );
 }
@@ -232,17 +280,18 @@ export function Notice({
   actionTitle?: string;
   onAction?: () => void;
 }) {
+  const { colors } = usePreferences();
   return (
-    <View style={styles.notice}>
-      <Text style={styles.noticeText}>{message}</Text>
+    <View style={[styles.notice, { backgroundColor: colors.dangerBg, borderColor: colors.dangerBorder }]}>
+      <Text style={[styles.noticeText, { color: colors.danger }]}>{message}</Text>
       <View style={styles.noticeActions}>
         {actionTitle && onAction ? (
           <Pressable accessibilityRole="button" onPress={onAction} style={styles.noticeActionButton}>
-            <Text style={styles.noticeActionText}>{actionTitle}</Text>
+            <Text style={[styles.noticeActionText, { color: colors.green }]}>{actionTitle}</Text>
           </Pressable>
         ) : null}
         <Pressable accessibilityRole="button" onPress={onDismiss} style={styles.noticeActionButton}>
-          <Text style={styles.noticeDismiss}>Dismiss</Text>
+          <Text style={[styles.noticeDismiss, { color: colors.danger }]}>Dismiss</Text>
         </Pressable>
       </View>
     </View>
@@ -256,6 +305,7 @@ export const ProductCard = memo(function ProductCard({
   toggleSaved,
   toggleCompare,
   addProduct,
+  cardWidth,
 }: {
   product: Product;
   saved: boolean;
@@ -263,39 +313,51 @@ export const ProductCard = memo(function ProductCard({
   toggleSaved: (productId: string) => void;
   toggleCompare: (productId: string) => void;
   addProduct: (productId: string, color?: string) => void;
+  cardWidth?: number;
 }) {
   const { width } = useWindowDimensions();
-  const { cardWidth } = getGridMetrics(width);
-  const [feedback, setFeedback] = useState('');
-  const [feedbackKey, setFeedbackKey] = useState(0);
-  useEffect(() => {
-    if (!feedback) return;
-    const timeout = setTimeout(() => setFeedback(''), 1800);
-    return () => clearTimeout(timeout);
-  }, [feedback, feedbackKey]);
+  const resolvedCardWidth = cardWidth ?? getGridMetrics(width).cardWidth;
+  const { colors, formatPrice } = usePreferences();
+  const { showToast } = useToast();
+  const [heartScale] = useState(() => new Animated.Value(1));
+  const lowStock =
+    product.stockQuantity !== undefined &&
+    product.stockQuantity !== null &&
+    product.stockQuantity > 0 &&
+    product.stockQuantity <= 5;
 
   return (
-    <View style={[styles.productCard, { width: cardWidth }]}>
+    <View
+      style={[
+        styles.productCard,
+        {
+          width: resolvedCardWidth,
+          backgroundColor: colors.white,
+          borderColor: colors.line,
+        },
+      ]}
+    >
       <Link href={{ pathname: '/product/[id]', params: { id: product.id } }} asChild>
         <Pressable accessibilityRole="button" accessibilityLabel={`View details for ${product.name}`}>
-          <View style={styles.productImageBox}>
+          <View style={[styles.productImageBox, { backgroundColor: colors.paper }]}>
             <CachedImage
               uri={product.image}
               label={product.name}
               style={styles.productImage}
-              imageWidth={Math.round(cardWidth * 2)}
+              imageWidth={Math.round(resolvedCardWidth)}
+              recyclingKey={product.id}
             />
             {product.badge ? (
-              <View style={styles.productBadge}>
-                <Text style={styles.productBadgeText} numberOfLines={1}>{product.badge}</Text>
+              <View style={[styles.productBadge, { backgroundColor: colors.surfaceTint }]}>
+                <Text style={[styles.productBadgeText, { color: colors.green }]} numberOfLines={1}>{product.badge}</Text>
               </View>
             ) : null}
           </View>
-          <Text style={styles.productCategory} numberOfLines={1}>{product.category.toUpperCase()}</Text>
-          <Text style={styles.productName} numberOfLines={2}>{product.name}</Text>
+          <Text style={[styles.productCategory, { color: colors.muted }]} numberOfLines={1}>{product.category.toUpperCase()}</Text>
+          <Text style={[styles.productName, { color: colors.ink }]} numberOfLines={2}>{product.name}</Text>
           {product.reviewCount ? (
-            <Text style={styles.productRating} numberOfLines={1}>
-              <Text style={styles.ratingStar}>★</Text> {product.averageRating?.toFixed(1)} · {product.reviewCount} {product.reviewCount === 1 ? 'review' : 'reviews'}
+            <Text style={[styles.productRating, { color: colors.muted }]} numberOfLines={1}>
+              <Text style={[styles.ratingStar, { color: colors.orange }]}>★</Text> {product.averageRating?.toFixed(1)} · {product.reviewCount} {product.reviewCount === 1 ? 'review' : 'reviews'}
             </Text>
           ) : null}
         </Pressable>
@@ -306,22 +368,45 @@ export const ProductCard = memo(function ProductCard({
         accessibilityState={{ selected: saved }}
         hitSlop={6}
         onPress={() => {
+          triggerHaptic('light');
+          Animated.sequence([
+            Animated.spring(heartScale, { toValue: 1.32, useNativeDriver: true, speed: 50, bounciness: 12 }),
+            Animated.spring(heartScale, { toValue: 1, useNativeDriver: true, speed: 40, bounciness: 8 }),
+          ]).start();
           toggleSaved(product.id);
-          setFeedback(saved ? 'Removed from saved items.' : 'Saved for later.');
-          setFeedbackKey((key) => key + 1);
+          showToast(saved ? 'Removed from saved items.' : 'Saved for later.');
         }}
-        style={styles.productSave}
+        style={[styles.productSave, { backgroundColor: colors.surfaceTint }]}
       >
-        <Text style={[styles.heart, saved && styles.heartSaved]}>{saved ? '♥' : '♡'}</Text>
+        <Animated.Text
+          style={[
+            styles.heart,
+            { color: colors.ink, transform: [{ scale: heartScale }] },
+            saved && { color: colors.orange },
+          ]}
+        >
+          {saved ? '♥' : '♡'}
+        </Animated.Text>
       </Pressable>
       {product.stockQuantity !== undefined && product.stockQuantity !== null ? (
-        <Text style={[styles.productAvailability, product.stockQuantity === 0 && styles.soldOutText]}>
-          {product.stockQuantity === 0 ? 'Out of stock' : 'In stock'}
+        <Text
+          style={[
+            styles.productAvailability,
+            { color: colors.green },
+            lowStock && { color: colors.orange },
+            product.stockQuantity === 0 && { color: colors.danger },
+          ]}
+        >
+          {product.stockQuantity === 0
+            ? 'Out of stock'
+            : lowStock
+              ? `Only ${product.stockQuantity} left`
+              : 'In stock'}
         </Text>
       ) : null}
       <View style={styles.productCardFooter}>
         <View style={styles.productActions}>
-          <Text style={styles.productPrice}>{formatMoney(product.price)}</Text>
+          <Text style={[styles.productPrice, { color: colors.ink }]}>{formatPrice(product.price)}</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={product.stockQuantity === 0
@@ -331,56 +416,85 @@ export const ProductCard = memo(function ProductCard({
             disabled={product.stockQuantity === 0}
             hitSlop={4}
             onPress={() => {
+              triggerHaptic('success');
               addProduct(product.id, product.colors[0] ?? 'Default');
-              setFeedback('Added to your cart.');
-              setFeedbackKey((key) => key + 1);
+              showToast({
+                message: `Added ${product.name} to cart.`,
+                actionLabel: 'View cart',
+                onAction: () => router.push('/cart'),
+              });
             }}
-            style={[styles.productAdd, product.stockQuantity === 0 && styles.buttonDisabled]}
+            style={[
+              styles.productAdd,
+              { backgroundColor: colors.paleGreen },
+              product.stockQuantity === 0 && styles.buttonDisabled,
+            ]}
           >
-            <Text style={styles.productAddText}>{product.stockQuantity === 0 ? '–' : '＋'}</Text>
+            <Text style={[styles.productAddText, { color: colors.green }]}>{product.stockQuantity === 0 ? '–' : '＋'}</Text>
           </Pressable>
         </View>
         <Pressable
           accessibilityRole="checkbox"
           accessibilityLabel={`${compared ? 'Remove' : 'Add'} ${product.name} ${compared ? 'from' : 'to'} comparison`}
           accessibilityState={{ checked: compared }}
-          onPress={() => toggleCompare(product.id)}
+          onPress={() => {
+            triggerHaptic('light');
+            toggleCompare(product.id);
+          }}
           style={styles.compareProduct}
         >
-          <Text style={styles.compareProductText}>{compared ? '✓ Comparing' : '+ Compare'}</Text>
+          <Text style={[styles.compareProductText, { color: colors.green }]}>{compared ? '✓ Comparing' : '+ Compare'}</Text>
         </Pressable>
-        {feedback ? (
-          <Text accessibilityLiveRegion="polite" style={styles.productFeedback}>{feedback}</Text>
-        ) : null}
       </View>
     </View>
   );
 });
 
-export const ProductGrid = memo(function ProductGrid({ items }: { items: Product[] }) {
-  const { wishlist, comparison, toggleSaved, toggleCompare, addProduct } = useStore();
+export const CompareBanner = memo(function CompareBanner() {
+  const { comparison } = useWishlist();
+  const { colors } = usePreferences();
+  if (!comparison.length) return null;
+  return (
+    <View style={[styles.compareBanner, { backgroundColor: colors.paleGreen }]}>
+      <Text style={[styles.compareBannerText, { color: colors.ink }]}>
+        {comparison.length} of 3 products selected
+      </Text>
+      <Link href="/compare" asChild>
+        <Pressable accessibilityRole="button" style={styles.compareBannerButton}>
+          <Text style={[styles.compareBannerButtonText, { color: colors.green }]}>Compare now →</Text>
+        </Pressable>
+      </Link>
+    </View>
+  );
+});
+
+export const ProductGrid = memo(function ProductGrid({
+  items,
+  showCompareBanner = true,
+}: {
+  items: Product[];
+  showCompareBanner?: boolean;
+}) {
+  const { width } = useWindowDimensions();
+  const { cardWidth } = getGridMetrics(width);
+  const { wishlist, comparison, toggleSaved, toggleCompare } = useWishlist();
+  const { addProduct } = useCart();
+  const wishlistSet = useMemo(() => new Set(wishlist), [wishlist]);
+  const comparisonSet = useMemo(() => new Set(comparison), [comparison]);
   return (
     <View>
-      {comparison.length ? (
-        <View style={styles.compareBanner}>
-          <Text style={styles.compareBannerText}>{comparison.length} of 3 products selected</Text>
-          <Link href="/compare" asChild>
-            <Pressable accessibilityRole="button" style={styles.compareBannerButton}>
-              <Text style={styles.compareBannerButtonText}>Compare now →</Text>
-            </Pressable>
-          </Link>
-        </View>
-      ) : null}
+      {showCompareBanner ? <CompareBanner /> : null}
       <View style={styles.productGrid}>
         {items.map((product) => (
           <ProductCard
             key={product.id}
             product={product}
-            saved={wishlist.includes(product.id)}
-            compared={comparison.includes(product.id)}
+            saved={wishlistSet.has(product.id)}
+            compared={comparisonSet.has(product.id)}
             toggleSaved={toggleSaved}
             toggleCompare={toggleCompare}
             addProduct={addProduct}
+            cardWidth={cardWidth}
           />
         ))}
       </View>
@@ -399,18 +513,21 @@ export function EmptyState({
   description: string;
   action?: ReactNode;
 }) {
+  const { colors } = usePreferences();
   return (
     <View style={styles.empty}>
-      <Text style={styles.emptyIcon}>{icon}</Text>
-      <Text style={styles.emptyTitle}>{title}</Text>
-      <Text style={styles.emptyDescription}>{description}</Text>
+      <Text style={[styles.emptyIcon, { color: colors.green }]}>{icon}</Text>
+      <Text style={[styles.emptyTitle, { color: colors.ink }]}>{title}</Text>
+      <Text style={[styles.emptyDescription, { color: colors.muted }]}>{description}</Text>
       {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>
   );
 }
 
+const dateFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+
 export function formatDate(value: string) {
-  return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(value));
+  return dateFormatter.format(new Date(value));
 }
 
 const styles = StyleSheet.create({

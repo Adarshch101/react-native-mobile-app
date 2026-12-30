@@ -81,23 +81,36 @@ export function clearProductCaches(): void {
   productDetailCache.clear();
 }
 
-export async function searchProducts(search: ProductSearch = {}): Promise<ProductPage> {
+export function invalidateProductCache(productId: string): void {
+  productDetailCache.delete(productId);
+  productSearchCache.clear();
+}
+
+function searchCacheKey(search: ProductSearch = {}) {
   const limit = Math.min(Math.max(search.limit ?? 24, 1), 48);
-  const minRating = search.minRating ?? null;
-  if (minRating !== null && (!Number.isFinite(minRating) || minRating < 0 || minRating > 5)) {
-    throw new Error('Minimum product rating must be between 0 and 5.');
-  }
   const options = {
     query: search.query?.trim() ?? '',
     category: search.category && search.category !== 'All' ? search.category : null,
     maxPrice: search.maxPrice ?? null,
     onlyInStock: search.onlyInStock ?? false,
-    minRating,
+    minRating: search.minRating ?? null,
     sort: search.sort ?? 'featured',
     offset: Math.max(search.offset ?? 0, 0),
     limit,
   };
-  const cacheKey = JSON.stringify(options);
+  return { options, limit, cacheKey: JSON.stringify(options) };
+}
+
+export function peekCachedProducts(search: ProductSearch = {}): ProductPage | undefined {
+  return productSearchCache.peek(searchCacheKey(search).cacheKey);
+}
+
+export async function searchProducts(search: ProductSearch = {}): Promise<ProductPage> {
+  const { options, limit, cacheKey } = searchCacheKey(search);
+  const minRating = options.minRating;
+  if (minRating !== null && (!Number.isFinite(minRating) || minRating < 0 || minRating > 5)) {
+    throw new Error('Minimum product rating must be between 0 and 5.');
+  }
 
   return productSearchCache.get(cacheKey, () =>
     measurePerformance('products.search', async () => {
@@ -161,16 +174,33 @@ export async function getProduct(productId: string): Promise<Product | null> {
       if (!data) return null;
       const { data: variantRows, error: variantError } = await client
         .from('product_variants')
-        .select('color, stock_quantity')
+        .select('color, stock_quantity, image_url')
         .eq('product_id', productId)
         .eq('active', true)
         .order('color');
-      if (variantError) throw variantError;
+      if (variantError) {
+        // Fallback when optional image_url column migration hasn't been applied yet.
+        const fallback = await client
+          .from('product_variants')
+          .select('color, stock_quantity')
+          .eq('product_id', productId)
+          .eq('active', true)
+          .order('color');
+        if (fallback.error) throw fallback.error;
+        return {
+          ...asProduct(data),
+          variants: fallback.data.map((variant) => ({
+            color: variant.color,
+            stockQuantity: variant.stock_quantity,
+          })),
+        };
+      }
       return {
         ...asProduct(data),
         variants: variantRows.map((variant) => ({
           color: variant.color,
           stockQuantity: variant.stock_quantity,
+          imageUrl: variant.image_url,
         })),
       };
     }),
@@ -245,7 +275,7 @@ export async function updateProduct(productId: string, changes: Partial<Product>
     .single();
   if (error) throw error;
   const updatedProduct = asProduct(data);
-  clearProductCaches();
+  invalidateProductCache(productId);
   const priceChanged = changes.price !== undefined && Number(previous.price) !== updatedProduct.price;
   const stockChanged = changes.stockQuantity !== undefined &&
     previous.stock_quantity !== updatedProduct.stockQuantity;
@@ -303,7 +333,7 @@ export async function setProductVariantInventory(
     })),
   });
   if (error) throw error;
-  clearProductCaches();
+  invalidateProductCache(productId);
   if (previousStock !== nextStock) {
     const { error: alertError } = await client.functions.invoke('dispatch-product-alerts', {
       body: {

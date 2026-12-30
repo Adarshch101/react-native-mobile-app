@@ -1,17 +1,16 @@
 import { Tabs } from 'expo-router';
 import { StyleSheet, View, useWindowDimensions, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '../../components/store-ui';
-import { useStore } from '../../store/store-context';
+import { usePreferences } from '../../store/preferences-context';
+import { useCart, useWishlist } from '../../store/store-context';
 
-type TabName = 'index' | 'shop' | 'wishlist' | 'cart' | 'orders' | 'account';
+type TabName = 'index' | 'shop' | 'wishlist' | 'cart' | 'account';
 
 const tabItems: { name: TabName; title: string }[] = [
   { name: 'index', title: 'Home' },
   { name: 'shop', title: 'Shop' },
   { name: 'wishlist', title: 'Saved' },
   { name: 'cart', title: 'Cart' },
-  { name: 'orders', title: 'Orders' },
   { name: 'account', title: 'Account' },
 ];
 
@@ -47,15 +46,6 @@ function TabIcon({ name, color, focused }: { name: TabName; color: ColorValue; f
           <View style={[styles.bagBody, { borderColor: color, borderWidth: stroke, backgroundColor: focused ? color : 'transparent' }]} />
         </View>
       );
-    case 'orders':
-      return (
-        <View style={styles.iconBox}>
-          <View style={[styles.doc, { borderColor: color, borderWidth: stroke }]}>
-            <View style={[styles.docLine, { backgroundColor: color }]} />
-            <View style={[styles.docLineShort, { backgroundColor: color }]} />
-          </View>
-        </View>
-      );
     case 'account':
       return (
         <View style={styles.iconBox}>
@@ -69,21 +59,28 @@ function TabIcon({ name, color, focused }: { name: TabName; color: ColorValue; f
 export default function TabLayout() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const { cartCount, wishlist } = useStore();
+  const { cartCount } = useCart();
+  const { wishlist } = useWishlist();
+  const { colors } = usePreferences();
   const compact = width < 380;
   const bottomPadding = Math.max(insets.bottom, 8);
-  const barHeight = (compact ? 54 : 58) + bottomPadding;
+  const barHeight = (compact ? 56 : 60) + bottomPadding;
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: theme.green,
-        tabBarInactiveTintColor: theme.muted,
+        tabBarActiveTintColor: colors.green,
+        tabBarInactiveTintColor: colors.muted,
         tabBarLabelStyle: [styles.label, compact && styles.compactLabel],
         tabBarStyle: [
           styles.tabBar,
-          { height: barHeight, paddingBottom: bottomPadding },
+          {
+            backgroundColor: colors.white,
+            borderTopColor: colors.line,
+            height: barHeight,
+            paddingBottom: bottomPadding,
+          },
         ],
         tabBarItemStyle: styles.item,
         tabBarIconStyle: styles.icon,
@@ -105,30 +102,34 @@ export default function TabLayout() {
               : item.name === 'wishlist'
                 ? wishlist.length || undefined
                 : undefined,
-            tabBarBadgeStyle: styles.badge,
+            tabBarBadgeStyle: [styles.badge, { backgroundColor: colors.orange }],
             tabBarIcon: ({ color, focused }) => (
               <TabIcon name={item.name} color={color} focused={focused} />
             ),
           }}
         />
       ))}
+      <Tabs.Screen
+        name="orders"
+        options={{
+          href: null,
+          title: 'Orders',
+        }}
+      />
     </Tabs>
   );
 }
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: theme.white,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.line,
     paddingTop: 6,
   },
-  label: { fontSize: 10.5, fontWeight: '600', marginTop: 2 },
-  compactLabel: { fontSize: 9.5 },
-  item: { minWidth: 0, paddingHorizontal: 1 },
+  label: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+  compactLabel: { fontSize: 10.5 },
+  item: { minWidth: 0, paddingHorizontal: 2 },
   badge: {
-    backgroundColor: theme.orange,
-    color: theme.white,
+    color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '700',
     minWidth: 18,

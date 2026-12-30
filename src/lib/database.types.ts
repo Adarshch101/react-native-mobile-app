@@ -94,6 +94,13 @@ export type Database = {
           subtotal: number;
           discount_amount: number;
           points_redeemed: number;
+          shipping_amount: number;
+          tax_amount: number;
+          promo_code: string | null;
+          promo_discount_amount: number;
+          carrier_name: string | null;
+          tracking_number: string | null;
+          tracking_url: string | null;
           shipping_address: Json;
           created_at: string;
           delivered_at: string | null;
@@ -105,6 +112,13 @@ export type Database = {
           subtotal?: number;
           discount_amount?: number;
           points_redeemed?: number;
+          shipping_amount?: number;
+          tax_amount?: number;
+          promo_code?: string | null;
+          promo_discount_amount?: number;
+          carrier_name?: string | null;
+          tracking_number?: string | null;
+          tracking_url?: string | null;
           shipping_address: Json;
           created_at?: string;
           delivered_at?: string | null;
@@ -135,6 +149,7 @@ export type Database = {
           product_id: string;
           color: string;
           stock_quantity: number | null;
+          image_url: string | null;
           active: boolean;
           updated_at: string;
         },
@@ -142,8 +157,71 @@ export type Database = {
           product_id: string;
           color: string;
           stock_quantity?: number | null;
+          image_url?: string | null;
           active?: boolean;
           updated_at?: string;
+        }
+      >;
+      order_status_events: Table<
+        {
+          id: string;
+          order_id: string;
+          status: 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+          note: string | null;
+          created_at: string;
+        },
+        {
+          id?: string;
+          order_id: string;
+          status: 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+          note?: string | null;
+          created_at?: string;
+        }
+      >;
+      promo_codes: Table<
+        {
+          code: string;
+          discount_type: 'percent' | 'fixed';
+          discount_value: number;
+          min_subtotal: number;
+          max_uses: number | null;
+          uses_count: number;
+          expires_at: string | null;
+          active: boolean;
+          created_at: string;
+        },
+        {
+          code: string;
+          discount_type: 'percent' | 'fixed';
+          discount_value: number;
+          min_subtotal?: number;
+          max_uses?: number | null;
+          uses_count?: number;
+          expires_at?: string | null;
+          active?: boolean;
+          created_at?: string;
+        }
+      >;
+      user_notifications: Table<
+        {
+          id: string;
+          user_id: string;
+          title: string;
+          body: string;
+          kind: 'order' | 'promo' | 'alert' | 'loyalty' | 'system';
+          related_path: string | null;
+          read_at: string | null;
+          created_at: string;
+        },
+        {
+          id?: string;
+          user_id: string;
+          title: string;
+          body: string;
+          kind?: 'order' | 'promo' | 'alert' | 'loyalty' | 'system';
+          related_path?: string | null;
+          read_at?: string | null;
+          created_at?: string;
         }
       >;
       user_addresses: Table<
@@ -276,6 +354,8 @@ export type Database = {
           rating: number;
           comment: string;
           author_name: string;
+          photos: string[];
+          helpful_count: number;
           created_at: string;
           updated_at: string;
         },
@@ -286,8 +366,22 @@ export type Database = {
           rating: number;
           comment: string;
           author_name?: string;
+          photos?: string[];
+          helpful_count?: number;
           created_at?: string;
           updated_at?: string;
+        }
+      >;
+      review_helpful_votes: Table<
+        {
+          review_id: string;
+          user_id: string;
+          created_at: string;
+        },
+        {
+          review_id: string;
+          user_id?: string;
+          created_at?: string;
         }
       >;
       product_alerts: Table<
@@ -372,8 +466,20 @@ export type Database = {
         Args: Record<string, never>;
         Returns: string[];
       };
+      list_purchased_product_ids: {
+        Args: Record<string, never>;
+        Returns: string[];
+      };
+      toggle_review_helpful: {
+        Args: { p_review_id: string };
+        Returns: { voted: boolean; helpful_count: number }[];
+      };
+      validate_promo_code: {
+        Args: { p_code: string; p_subtotal: number };
+        Returns: { code: string; discount_type: string; discount_value: number; discount_amount: number }[];
+      };
       place_order: {
-        Args: { p_items: Json; p_shipping_address: Json; p_points_to_redeem: number };
+        Args: { p_items: Json; p_shipping_address: Json; p_points_to_redeem: number; p_promo_code?: string | null };
         Returns: string;
       };
       get_loyalty_summary: {

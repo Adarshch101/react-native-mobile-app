@@ -94,6 +94,13 @@ export type OrderRequest = {
   createdAt: string;
 };
 
+export type OrderStatusEvent = {
+  id: string;
+  status: Order['status'];
+  note: string | null;
+  createdAt: string;
+};
+
 export type Order = {
   id: string;
   createdAt: string;
@@ -101,10 +108,18 @@ export type Order = {
   subtotal: number;
   discountAmount: number;
   pointsRedeemed: number;
+  shippingAmount?: number;
+  taxAmount?: number;
+  promoCode?: string | null;
+  promoDiscountAmount?: number;
+  carrierName?: string | null;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
   address: Address;
   deliveredAt: string | null;
   status: 'Confirmed' | 'Preparing' | 'On the way' | 'Delivered' | 'Cancelled';
   requests?: OrderRequest[];
+  statusEvents?: OrderStatusEvent[];
 };
 
 export type StoreData = {
@@ -226,9 +241,15 @@ export function saveSearch(
   return [nextSearch, ...remaining].slice(0, 10);
 }
 
-export function addToCart(cart: Cart, productId: string, color = 'Default'): Cart {
+export function addToCart(
+  cart: Cart,
+  productId: string,
+  color = 'Default',
+  quantity = 1,
+): Cart {
+  const safeQty = Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
   const key = cartLineKey(productId, color);
-  return { ...cart, [key]: Math.min(50, (cart[key] ?? 0) + 1) };
+  return { ...cart, [key]: Math.min(50, (cart[key] ?? 0) + safeQty) };
 }
 
 export function changeCartQuantity(cart: Cart, productId: string, change: number): Cart {

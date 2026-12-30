@@ -48,6 +48,16 @@ export function createAsyncCache<T>(ttlMs: number, maxEntries: number) {
       pending.set(key, request);
       return request;
     },
+    peek(key: string): T | undefined {
+      const cached = entries.get(key);
+      if (cached && cached.expiresAt > Date.now()) return cached.value;
+      if (cached) entries.delete(key);
+      return undefined;
+    },
+    delete(key: string) {
+      entries.delete(key);
+      pending.delete(key);
+    },
     clear() {
       generation += 1;
       entries.clear();

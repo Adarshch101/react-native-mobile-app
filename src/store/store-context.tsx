@@ -87,13 +87,14 @@ type StoreContextValue = StoreData & {
   storageError: string | null;
   cartCount: number;
   cartTotal: number;
-  addProduct: (productId: string, color?: string) => void;
+  addProduct: (productId: string, color?: string, quantity?: number) => void;
   changeQuantity: (productId: string, change: number) => void;
   removeProduct: (productId: string) => void;
   clearCart: () => void;
   toggleSaved: (productId: string) => void;
   toggleCompare: (productId: string) => void;
   recordViewed: (productId: string) => void;
+  clearRecentlyViewed: () => void;
   saveSearch: (
     query: string,
     category: string,
@@ -111,10 +112,42 @@ type StoreContextValue = StoreData & {
   resetLocalData: () => Promise<void>;
 };
 
+type CatalogContextValue = {
+  products: Product[];
+  categories: string[];
+  catalogLoading: boolean;
+  catalogHasMore: boolean;
+  catalogError: string | null;
+  mergeProducts: (products: Product[]) => void;
+  refreshCatalog: () => Promise<void>;
+  clearCatalogError: () => void;
+};
+
+type CartContextValue = {
+  cart: Cart;
+  cartCount: number;
+  cartTotal: number;
+  addProduct: (productId: string, color?: string, quantity?: number) => void;
+  changeQuantity: (productId: string, change: number) => void;
+  removeProduct: (productId: string) => void;
+  clearCart: () => void;
+};
+
+type WishlistContextValue = {
+  wishlist: string[];
+  comparison: string[];
+  toggleSaved: (productId: string) => void;
+  toggleCompare: (productId: string) => void;
+};
+
 const StoreContext = createContext<StoreContextValue | null>(null);
+const CatalogContext = createContext<CatalogContextValue | null>(null);
+const CartContext = createContext<CartContextValue | null>(null);
+const WishlistContext = createContext<WishlistContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { loading: authLoading, user } = useAuth();
+  const userId = user?.id ?? null;
   const [data, setData] = useState<StoreData>(initialStoreData);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -128,14 +161,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ownerLoaded, setOwnerLoaded] = useState(false);
   const [accountSyncUserId, setAccountSyncUserId] = useState<string | null>(null);
   const [syncAttempt, setSyncAttempt] = useState(0);
-  const accountSyncReady = Boolean(user && accountSyncUserId === user.id);
+  const accountSyncReady = Boolean(userId && accountSyncUserId === userId);
   const pinnedProductIds = useRef<ReadonlySet<string>>(new Set());
   const activeAccountId = useRef<string | null>(null);
   const dataRef = useRef(data);
+  const productsRef = useRef(products);
+  const lastCachedSignature = useRef('');
 
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
 
   const mergeProducts = useCallback((incoming: Product[]) => {
     setProducts((current) => {
@@ -280,7 +319,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hydrated || !savedProductsResolved || !ownerLoaded || authLoading) return;
     let active = true;
-    if (!user) {
+    if (!userId) {
       if (activeAccountId.current || ownerId) {
         activeAccountId.current = null;
         void Promise.resolve().then(() => {
@@ -293,13 +332,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         active = false;
       };
     }
-    if (activeAccountId.current === user.id) return;
-    activeAccountId.current = user.id;
+    if (activeAccountId.current === userId) return;
+    activeAccountId.current = userId;
 
     const currentData = dataRef.current;
     const guestData = ownerId === null
       ? currentData
-      : ownerId === user.id
+      : ownerId === userId
         ? null
         : { ...currentData, cart: {}, wishlist: [] };
     const sync = guestData
@@ -312,8 +351,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         cart: remoteData.cart,
         wishlist: remoteData.wishlist,
       }));
-      setOwnerId(user.id);
-      setAccountSyncUserId(user.id);
+      setOwnerId(userId);
+      setAccountSyncUserId(userId);
       setStorageError(null);
     }).catch((error: unknown) => {
       if (!active) return;
@@ -323,7 +362,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [authLoading, hydrated, ownerId, ownerLoaded, savedProductsResolved, syncAttempt, user?.id]);
+  }, [authLoading, hydrated, ownerId, ownerLoaded, savedProductsResolved, syncAttempt, userId]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -333,53 +372,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [hydrated, ownerId]);
 
   useEffect(() => {
-    if (!user || !accountSyncReady || ownerId !== user.id) return;
+    if (!userId || !accountSyncReady || ownerId !== userId) return;
     const timeout = setTimeout(() => {
       saveAccountShoppingData(data.cart, data.wishlist).catch((error: unknown) => {
         setStorageError(`Shopping sync failed: ${errorMessage(error, 'Could not sync your shopping data to your account.')}`);
       });
     }, 500);
     return () => clearTimeout(timeout);
-  }, [accountSyncReady, data.cart, data.wishlist, ownerId, user]);
+  }, [accountSyncReady, data.cart, data.wishlist, ownerId, userId]);
 
   useEffect(() => {
     if (!hydrated) return;
 
-    const accountChanged = Boolean(ownerId && (!user || ownerId !== user.id));
+    const accountChanged = Boolean(ownerId && (!userId || ownerId !== userId));
     const localData = accountChanged ? { ...data, cart: {}, wishlist: [] } : data;
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(localData)).catch(() => {
       setStorageError('Could not save your cart and wishlist on this device.');
     });
-  }, [data, hydrated, ownerId, user?.id]);
+  }, [data, hydrated, ownerId, userId]);
 
   useEffect(() => {
     if (!products.length) return;
+    const signature = products
+      .map((product) => `${product.id}:${product.price}:${product.stockQuantity ?? ''}:${product.reviewCount ?? ''}`)
+      .join('|');
+    if (signature === lastCachedSignature.current) return;
     const timeout = setTimeout(() => {
+      lastCachedSignature.current = signature;
       AsyncStorage.setItem(PRODUCT_CACHE_KEY, JSON.stringify(products)).catch(() => {
         setStorageError('Could not save the cached product collection on this device.');
       });
-    }, 300);
+    }, 600);
     return () => clearTimeout(timeout);
   }, [products]);
 
   const addProduct = useCallback(
-    (productId: string, color?: string) => {
-      const product = products.find((item) => item.id === productId);
+    (productId: string, color?: string, quantity = 1) => {
+      const product = productsRef.current.find((item) => item.id === productId);
       if (!product) {
         setStorageError('That product is unavailable. Refresh the catalogue and try again.');
         return;
       }
+      const safeQty = Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
       const lineKey = cartLineKey(productId, color ?? product.colors[0] ?? 'Default');
-      if ((dataRef.current.cart[lineKey] ?? 0) >= 50) {
+      if ((dataRef.current.cart[lineKey] ?? 0) + safeQty > 50) {
         setStorageError('A single color is limited to 50 units per order.');
         return;
       }
       setData((current) => ({
         ...current,
-        cart: addToCart(current.cart, productId, color ?? product.colors[0] ?? 'Default'),
+        cart: addToCart(current.cart, productId, color ?? product.colors[0] ?? 'Default', safeQty),
       }));
     },
-    [products],
+    [],
   );
 
   const changeQuantity = useCallback((productId: string, change: number) => {
@@ -406,9 +451,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const retryShoppingSync = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     setStorageError(null);
-    if (ownerId === user.id) {
+    if (ownerId === userId) {
       try {
         await saveAccountShoppingData(dataRef.current.cart, dataRef.current.wishlist);
       } catch (error) {
@@ -418,11 +463,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     activeAccountId.current = null;
     setSyncAttempt((attempt) => attempt + 1);
-  }, [ownerId, user]);
+  }, [ownerId, userId]);
 
   const toggleSaved = useCallback(
     (productId: string) => {
-      if (!products.some((product) => product.id === productId)) {
+      if (!productsRef.current.some((product) => product.id === productId)) {
         setStorageError('That product is unavailable. Refresh the catalogue and try again.');
         return;
       }
@@ -431,19 +476,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         wishlist: toggleWishlist(current.wishlist, productId),
       }));
     },
-    [products],
+    [],
   );
 
   const recordViewed = useCallback((productId: string) => {
-    if (!products.some((product) => product.id === productId)) return;
+    if (!productsRef.current.some((product) => product.id === productId)) return;
     setData((current) => ({
       ...current,
       recentlyViewed: addRecentlyViewed(current.recentlyViewed, productId),
     }));
-  }, [products]);
+  }, []);
+
+  const clearRecentlyViewed = useCallback(() => {
+    setData((current) => (current.recentlyViewed.length ? { ...current, recentlyViewed: [] } : current));
+  }, []);
 
   const toggleCompare = useCallback((productId: string) => {
-    if (!products.some((product) => product.id === productId)) {
+    if (!productsRef.current.some((product) => product.id === productId)) {
       setStorageError('That product is unavailable. Refresh the catalogue and try again.');
       return;
     }
@@ -456,7 +505,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...current,
       comparison: toggleComparison(current.comparison, productId),
     }));
-  }, [products]);
+  }, []);
 
   const saveSearch = useCallback((
     query: string,
@@ -500,14 +549,67 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setStorageError(null);
   }, []);
 
-  const accountChanged = Boolean(ownerId && (!user || ownerId !== user.id));
-  const visibleData = accountChanged ? { ...data, cart: {}, wishlist: [] } : data;
-  const cartCount = Object.values(visibleData.cart).reduce((total, count) => total + count, 0);
-  const cartTotal = Object.entries(visibleData.cart).reduce((total, [key, quantity]) => {
-    const { productId } = parseCartLineKey(key);
-    const product = products.find((item) => item.id === productId);
-    return total + (product ? product.price * quantity : 0);
-  }, 0);
+  const accountChanged = Boolean(ownerId && (!userId || ownerId !== userId));
+  const visibleData = useMemo(
+    () => (accountChanged ? { ...data, cart: {}, wishlist: [] } : data),
+    [accountChanged, data],
+  );
+  const productsById = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products],
+  );
+  const cartCount = useMemo(
+    () => Object.values(visibleData.cart).reduce((total, count) => total + count, 0),
+    [visibleData.cart],
+  );
+  const cartTotal = useMemo(
+    () => Object.entries(visibleData.cart).reduce((total, [key, quantity]) => {
+      const { productId } = parseCartLineKey(key);
+      const product = productsById.get(productId);
+      return total + (product ? product.price * quantity : 0);
+    }, 0),
+    [productsById, visibleData.cart],
+  );
+
+  const clearCatalogError = useCallback(() => setCatalogError(null), []);
+  const clearStorageError = useCallback(() => setStorageError(null), []);
+
+  const catalogValue = useMemo<CatalogContextValue>(
+    () => ({
+      products,
+      categories,
+      catalogLoading,
+      catalogHasMore,
+      catalogError,
+      mergeProducts,
+      refreshCatalog,
+      clearCatalogError,
+    }),
+    [products, categories, catalogLoading, catalogHasMore, catalogError, mergeProducts, refreshCatalog, clearCatalogError],
+  );
+
+  const cartValue = useMemo<CartContextValue>(
+    () => ({
+      cart: visibleData.cart,
+      cartCount,
+      cartTotal,
+      addProduct,
+      changeQuantity,
+      removeProduct,
+      clearCart,
+    }),
+    [visibleData.cart, cartCount, cartTotal, addProduct, changeQuantity, removeProduct, clearCart],
+  );
+
+  const wishlistValue = useMemo<WishlistContextValue>(
+    () => ({
+      wishlist: visibleData.wishlist,
+      comparison: visibleData.comparison,
+      toggleSaved,
+      toggleCompare,
+    }),
+    [visibleData.wishlist, visibleData.comparison, toggleSaved, toggleCompare],
+  );
 
   const value = useMemo<StoreContextValue>(
     () => ({
@@ -528,12 +630,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleSaved,
       toggleCompare,
       recordViewed,
+      clearRecentlyViewed,
       saveSearch,
       removeSavedSearch,
       mergeProducts,
       refreshCatalog,
-      clearCatalogError: () => setCatalogError(null),
-      clearStorageError: () => setStorageError(null),
+      clearCatalogError,
+      clearStorageError,
       retryShoppingSync,
       resetLocalData,
     }),
@@ -555,20 +658,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleSaved,
       toggleCompare,
       recordViewed,
+      clearRecentlyViewed,
       saveSearch,
       removeSavedSearch,
       mergeProducts,
       refreshCatalog,
+      clearCatalogError,
+      clearStorageError,
       retryShoppingSync,
       resetLocalData,
     ],
   );
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  return (
+    <CatalogContext.Provider value={catalogValue}>
+      <CartContext.Provider value={cartValue}>
+        <WishlistContext.Provider value={wishlistValue}>
+          <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
+        </WishlistContext.Provider>
+      </CartContext.Provider>
+    </CatalogContext.Provider>
+  );
 }
 
 export function useStore() {
   const context = useContext(StoreContext);
   if (!context) throw new Error('useStore must be used within StoreProvider.');
+  return context;
+}
+
+export function useCatalog() {
+  const context = useContext(CatalogContext);
+  if (!context) throw new Error('useCatalog must be used within StoreProvider.');
+  return context;
+}
+
+export function useCart() {
+  const context = useContext(CartContext);
+  if (!context) throw new Error('useCart must be used within StoreProvider.');
+  return context;
+}
+
+export function useWishlist() {
+  const context = useContext(WishlistContext);
+  if (!context) throw new Error('useWishlist must be used within StoreProvider.');
   return context;
 }

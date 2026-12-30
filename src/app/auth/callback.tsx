@@ -2,11 +2,13 @@ import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ActionButton, Screen, serifFont, theme } from '../../components/store-ui';
+import { ActionButton, Screen, serifFont } from '../../components/store-ui';
 import { errorMessage } from '../../lib/error-message';
 import { supabase } from '../../lib/supabase';
+import { usePreferences } from '../../store/preferences-context';
 
 export default function AuthCallbackScreen() {
+  const { colors } = usePreferences();
   const [error, setError] = useState('');
   const [processing, setProcessing] = useState(true);
 
@@ -48,7 +50,10 @@ export default function AuthCallbackScreen() {
         }
         if (sessionError) throw sessionError;
 
-        if (active) router.replace('/account');
+        const authType = parameters.get('type');
+        if (active) {
+          router.replace(authType === 'recovery' ? '/auth/reset-password' : '/account');
+        }
       } catch (callbackError) {
         if (active) {
           setError(errorMessage(callbackError, 'Could not verify the sign-in link.'));
@@ -60,10 +65,13 @@ export default function AuthCallbackScreen() {
     const subscription = Linking.addEventListener('url', ({ url }) => {
       void finishAuth(url);
     });
+    const isAuthCallbackUrl = (url: string) =>
+      /[?#&](code|access_token|refresh_token|error_description)=/i.test(url);
+
     Linking.getInitialURL()
       .then((url) => {
-        if (url) return finishAuth(url);
-        if (active) {
+        if (url && isAuthCallbackUrl(url)) return finishAuth(url);
+        if (active && !handled) {
           setError('No sign-in token was found. Open the latest confirmation link from your email.');
           setProcessing(false);
         }
@@ -83,9 +91,9 @@ export default function AuthCallbackScreen() {
 
   return (
     <Screen contentStyle={styles.content}>
-      <View style={styles.card}>
-        <Text style={styles.title}>{processing ? 'Verifying your email…' : 'Email verification'}</Text>
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      <View style={[styles.card, { backgroundColor: colors.white, borderColor: colors.line }]}>
+        <Text style={[styles.title, { color: colors.ink }]}>{processing ? 'Verifying your email…' : 'Email verification'}</Text>
+        {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
         {!processing ? (
           <ActionButton title="Back to account" onPress={() => router.replace('/account')} />
         ) : null}
@@ -97,12 +105,10 @@ export default function AuthCallbackScreen() {
 const styles = StyleSheet.create({
   content: { justifyContent: 'center' },
   card: {
-    backgroundColor: theme.white,
     borderWidth: 1,
-    borderColor: theme.line,
     borderRadius: 16,
     padding: 20,
   },
-  title: { color: theme.ink, fontFamily: serifFont, fontSize: 23, marginBottom: 12 },
-  error: { color: theme.danger, fontSize: 13, lineHeight: 19, marginBottom: 14 },
+  title: { fontFamily: serifFont, fontSize: 23, marginBottom: 12 },
+  error: { fontSize: 13, lineHeight: 19, marginBottom: 14 },
 });

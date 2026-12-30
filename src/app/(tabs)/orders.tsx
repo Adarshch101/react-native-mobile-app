@@ -1,65 +1,91 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { formatMoney } from '../../data/products';
-import { EmptyState, formatDate, Heading, PageHeader, Screen, theme } from '../../components/store-ui';
+import { EmptyState, formatDate, Heading, PageHeader, Screen } from '../../components/store-ui';
+import { OrderListSkeleton } from '../../components/skeleton';
 import { useAuth } from '../../auth/auth-context';
+import { usePreferences } from '../../store/preferences-context';
 import { errorMessage } from '../../lib/error-message';
 import { listOrders } from '../../services/orders-api';
 import type { Order } from '../../store/commerce';
 
 export default function OrdersScreen() {
   const { user } = useAuth();
+  const { colors, formatPrice } = usePreferences();
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersForUser, setOrdersForUser] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadOrders = useCallback(async () => {
+    if (!user) {
+      setRefreshing(false);
+      return;
+    }
+    try {
+      const items = await listOrders();
+      setOrders(items);
+      setOrdersForUser(user.id);
+      setError('');
+    } catch (loadError) {
+      setError(errorMessage(loadError, 'Could not load your orders.'));
+      setOrdersForUser(user.id);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
-    let active = true;
-    listOrders()
-      .then((items) => {
-        if (active) {
-          setOrders(items);
-          setOrdersForUser(user.id);
-          setError('');
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setError(errorMessage(loadError, 'Could not load your orders.'));
-          setOrdersForUser(user.id);
-        }
-      });
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) return loadOrders();
+      return undefined;
+    });
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [user]);
+  }, [loadOrders, user]);
 
   const loading = Boolean(user && ordersForUser !== user.id);
   const visibleOrders = user && ordersForUser === user.id ? orders : [];
 
   return (
-    <Screen edges={['top', 'left', 'right']}>
+    <Screen
+      edges={['top', 'left', 'right']}
+      refreshing={refreshing}
+      onRefresh={() => {
+        if (!user) return;
+        setRefreshing(true);
+        void loadOrders();
+      }}
+    >
       <PageHeader subtitle="Your good things, from order to doorstep." />
       <Heading kicker="THE GOOD THINGS YOU PICKED" title="Your orders." />
-      {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          style={[styles.error, { color: colors.danger, backgroundColor: colors.dangerBg }]}
+        >
+          {error}
+        </Text>
+      ) : null}
       {!user ? (
         <EmptyState
           icon="▤"
           title="Sign in to see your orders."
           description="Your order history is linked securely to your account."
-          action={<Link href="/account" style={styles.emptyLink}>Sign in →</Link>}
+          action={<Link href="/account" style={[styles.emptyLink, { color: colors.green }]}>Sign in →</Link>}
         />
       ) : loading ? (
-        <Text style={styles.note}>Loading your orders…</Text>
+        <OrderListSkeleton count={3} />
       ) : !visibleOrders.length ? (
         <EmptyState
           icon="▤"
           title="No orders yet."
           description="When you find something you love, your order details will live here."
           action={
-            <Link href="/shop" style={styles.emptyLink}>
+            <Link href="/shop" style={[styles.emptyLink, { color: colors.green }]}>
               Find a new favourite →
             </Link>
           }
@@ -72,27 +98,36 @@ export default function OrdersScreen() {
               href={{ pathname: '/orders/[id]', params: { id: order.id } }}
               asChild
             >
-              <Pressable accessibilityRole="button" style={styles.order}>
+              <Pressable
+                accessibilityRole="button"
+                style={StyleSheet.flatten([styles.order, { backgroundColor: colors.white, borderColor: colors.line }])}
+              >
                 <View style={styles.orderTop}>
                   <View style={styles.orderIdentity}>
-                    <Text style={styles.orderId} numberOfLines={1}>{order.id}</Text>
-                    <Text style={styles.date}>{formatDate(order.createdAt)}</Text>
+                    <Text style={[styles.orderId, { color: colors.ink }]} numberOfLines={1}>{order.id}</Text>
+                    <Text style={[styles.date, { color: colors.muted }]}>{formatDate(order.createdAt)}</Text>
                   </View>
-                  <Text style={styles.status}>{order.status}</Text>
+                  <Text style={[styles.status, { color: colors.green, backgroundColor: colors.paleGreen }]}>
+                    {order.status}
+                  </Text>
                 </View>
-                <Text style={styles.items} numberOfLines={2}>
+                <Text style={[styles.items, { color: colors.muted }]} numberOfLines={2}>
                   {order.items.map((item) =>
                     `${item.quantity} × ${item.name}${item.color ? ` (${item.color})` : ''}`,
                   ).join(' · ')}
                 </Text>
                 <View style={styles.orderBottom}>
-                  <Text style={styles.total}>{formatMoney(order.subtotal - order.discountAmount)}</Text>
-                  <Text style={styles.view}>View order →</Text>
+                  <Text style={[styles.total, { color: colors.ink }]}>
+                    {formatPrice(order.subtotal - order.discountAmount)}
+                  </Text>
+                  <Text style={[styles.view, { color: colors.green }]}>View order →</Text>
                 </View>
               </Pressable>
             </Link>
           ))}
-          <Text style={styles.note}>Order history is stored in your Supabase account.</Text>
+          <Text style={[styles.note, { color: colors.muted }]}>
+            Order history is stored in your Supabase account. Pull down to refresh.
+          </Text>
         </View>
       )}
     </Screen>
@@ -100,33 +135,29 @@ export default function OrdersScreen() {
 }
 
 const styles = StyleSheet.create({
-  emptyLink: { color: theme.green, fontSize: 14, fontWeight: '700', paddingVertical: 8 },
+  emptyLink: { fontSize: 14, fontWeight: '700', paddingVertical: 8 },
   list: { gap: 12 },
   order: {
-    backgroundColor: theme.white,
     borderWidth: 1,
-    borderColor: theme.line,
     borderRadius: 15,
     padding: 16,
   },
   orderTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
   orderIdentity: { flex: 1 },
-  orderId: { color: theme.ink, fontSize: 13, fontWeight: '700' },
-  date: { color: theme.muted, fontSize: 12, marginTop: 3 },
+  orderId: { fontSize: 13, fontWeight: '700' },
+  date: { fontSize: 12, marginTop: 3 },
   status: {
     overflow: 'hidden',
-    color: theme.green,
-    backgroundColor: theme.paleGreen,
     fontSize: 11,
     fontWeight: '700',
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  items: { color: theme.muted, fontSize: 13, lineHeight: 19, marginTop: 12 },
+  items: { fontSize: 13, lineHeight: 19, marginTop: 12 },
   orderBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 },
-  total: { color: theme.ink, fontSize: 15, fontWeight: '700' },
-  view: { color: theme.green, fontSize: 13, fontWeight: '700' },
-  note: { color: theme.muted, fontSize: 12, lineHeight: 18, marginTop: 8 },
-  error: { color: theme.danger, backgroundColor: '#FFF0E8', borderRadius: 10, padding: 12, fontSize: 13, marginBottom: 12 },
+  total: { fontSize: 15, fontWeight: '700' },
+  view: { fontSize: 13, fontWeight: '700' },
+  note: { fontSize: 12, lineHeight: 18, marginTop: 8 },
+  error: { borderRadius: 10, padding: 12, fontSize: 13, marginBottom: 12 },
 });
